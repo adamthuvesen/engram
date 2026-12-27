@@ -31,7 +31,7 @@ _REPO_SEARCH_DEPTH = 3
 
 
 def _looks_like_path(value: str) -> bool:
-    return value.startswith(("/", "~", "./", "../"))
+    return value in {".", ".."} or value.startswith(("/", "~", "./", "../"))
 
 
 def _git(path: Path, *args: str) -> str | None:
@@ -87,6 +87,8 @@ def resolve_project(
         return normalize_project_name(text), None
 
     path = Path(text).expanduser()
+    if not path.is_absolute():
+        path = path.resolve()
     root = repo_root_for_path(path)
     if root is not None:
         return normalize_project_name(root.name), root

@@ -837,3 +837,13 @@ def test_llm_steps_skip_without_key(tmp_path: Path, monkeypatch):
     assert _step(report, UpkeepStep.consolidate).skipped
     assert _step(report, UpkeepStep.briefs).skipped
     assert not _step(report, UpkeepStep.verify).skipped
+
+
+def test_state_line_after_a_torn_row_stays_readable(tmp_path: Path):
+    (tmp_path / "maintenance_state.jsonl").write_text('{"kind": "ru')
+
+    started = datetime(2026, 6, 11, 12, 0, tzinfo=UTC)
+
+    append_state(tmp_path, [StateLine(kind="run", at=started)])
+
+    assert load_state(tmp_path).last_run_at == started

@@ -261,7 +261,7 @@ def test_sync_two_machines_disjoint_facts_merge_via_append(tmp_path: Path):
     _commit_all(bob, "bob fact")
     bob_result = sync(bob)
     assert bob_result["status"] == "ok"
-    assert bob_result["pulled_commits"] >= 1
+    assert bob_result["pulled_commits"] == 1, "bob's own rebased commit is not a pull"
 
     # Alice syncs again — picks up bob's pushed commit.
     alice_result = sync(alice)
@@ -453,3 +453,38 @@ def test_managed_block_gains_newly_managed_lines(tmp_path: Path):
     assert _git("ls-files", "projects.local.json", cwd=clone) == ""
     assert "maintenance_state.jsonl merge=union" in (clone / ".gitattributes").read_text()
     assert _ensure_managed_repo_setup(clone, timeout=5.0) is False
+
+
+@pytest.mark.sync_transport
+def test_failed_rebase_restores_the_local_snapshot(tmp_path: Path):
+    bare = _make_bare_repo(tmp_path)
+    alice = _init_clone(tmp_path, "alice", bare)
+    sync(alice)
+    bob = _init_clone(tmp_path, "bob", bare)
+    for clone, pattern in ((alice, "alice.tmp"), (bob, "bob.tmp")):
+        with (clone / ".gitignore").open("a") as ignore:
+            ignore.write(f"{pattern}\n")
+        _commit_all(clone, "custom ignore")
+    sync(alice)
+    store = FactStore(data_dir=bob)
+    store.append_facts([Fact(id="local", category=FactCategory.preference, content="bob only")])
+
+    with pytest.raises(SyncError) as exc:
+        sync(bob)
+
+    assert exc.value.code == "git_pull_failed"
+    assert _git("symbolic-ref", "--short", "HEAD", cwd=bob) == "main"
+    assert [fact.id for fact in store.load_facts()] == ["local"]
+
+
+def test_git_timeout_is_a_sync_error(tmp_path: Path, monkeypatch):
+    def hang(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", hang)
+    (tmp_path / ".git").mkdir()
+
+    with pytest.raises(SyncError) as exc:
+        sync(tmp_path, timeout=2)
+
+    assert exc.value.code == "git_timeout"

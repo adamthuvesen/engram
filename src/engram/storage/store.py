@@ -7,7 +7,7 @@ import threading
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
 from pathlib import Path
 from typing import Any, Concatenate
@@ -20,6 +20,7 @@ from engram.core.models import (
     EDITABLE_FACT_FIELDS,
     MIN_ACTIVE_CONFIDENCE,
     CandidateStatus,
+    Durability,
     EventLogMeta,
     EventType,
     Fact,
@@ -100,6 +101,23 @@ def _unique_ids(ids: list[str]) -> list[str]:
 
 def _unique_strings(values: Iterable[str]) -> list[str]:
     return list(dict.fromkeys(value for value in values if value))
+
+
+def _merged_lifetime(sources: list[Fact], now: datetime) -> tuple[Durability, datetime | None]:
+    """The longest-lived source decides, so a merge never drops a lasting claim."""
+    lifetimes = {fact.durability for fact in sources}
+    durability = next(
+        kind
+        for kind in (Durability.evergreen, Durability.durable, Durability.ephemeral)
+        if kind in lifetimes
+    )
+    expiries = [fact.expires_at for fact in sources if fact.expires_at is not None]
+    expires_at = max(expiries) if len(expiries) == len(sources) else None
+    if expires_at is not None and expires_at <= now:
+        expires_at = None
+    if expires_at is None and durability is Durability.ephemeral:
+        expires_at = now + timedelta(days=get_settings().ephemeral_ttl_days)
+    return durability, expires_at
 
 
 def _snapshot_read[**P, R](
@@ -491,18 +509,26 @@ class FactStore:
                     fact_count,
                 )
 
-            candidates = self.load_candidates()
-            cand_count = 0
-            for i, candidate in enumerate(candidates):
-                if candidate.project == old_project:
-                    candidate.project = new_project
-                    candidate.updated_at = now
-                    candidates[i] = candidate
-                    cand_count += 1
+            # The rename itself is not a change reviewers need to see again, so
+            # pending replacements follow their sources to the renamed revision.
+            renamed_from = {event.fact_id for event in events}
+            revisions = {fact.id: fact.updated_at for fact in facts if fact.id in renamed_from}
+            renamed_candidates = [
+                candidate
+                for candidate in self.load_candidates()
+                if candidate.project == old_project
+            ]
+            for candidate in renamed_candidates:
+                candidate.project = new_project
+                candidate.updated_at = now
+                if candidate.status is CandidateStatus.pending and candidate.replaces_expected:
+                    candidate.replaces_expected = {
+                        fact_id: now if revisions.get(fact_id) == revision else revision
+                        for fact_id, revision in candidate.replaces_expected.items()
+                    }
+            cand_count = len(renamed_candidates)
             if cand_count > 0:
-                self.append_candidates(
-                    [candidate for candidate in candidates if candidate.project == new_project]
-                )
+                self.append_candidates(renamed_candidates)
                 logger.info(
                     "Renamed project %s → %s for %d candidate(s)",
                     old_project,
@@ -724,6 +750,7 @@ class FactStore:
         now: datetime,
     ) -> Fact:
         primary = sources[0]
+        durability, expires_at = _merged_lifetime(sources, now)
         return Fact(
             id=ids.new_id(),
             category=category or primary.category,
@@ -754,6 +781,12 @@ class FactStore:
             evidence_kind=primary.evidence_kind,
             source_ref=primary.source_ref,
             why_store=reason or "merged",
+            durability=durability,
+            expires_at=expires_at,
+            anchors=_unique_strings(anchor for fact in sources for anchor in fact.anchors),
+            suspect_reason=next(
+                (fact.suspect_reason for fact in sources if fact.suspect_reason), ""
+            ),
         )
 
     def _merge_events(
@@ -1334,9 +1367,10 @@ class FactStore:
         with (
             _locked_store(self.data_dir),
             _locked_write(self.recall_log_path),
-            self.recall_log_path.open("a") as f,
         ):
-            f.write(record.model_dump_json() + "\n")
+            ensure_trailing_newline(self.recall_log_path)
+            with self.recall_log_path.open("a") as f:
+                f.write(record.model_dump_json() + "\n")
 
     @_snapshot_read
     def load_recall_log(self, limit: int | None = 500) -> list[RecallRecord]:

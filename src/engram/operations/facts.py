@@ -335,6 +335,9 @@ async def rename_project(
 ) -> OperationResult:
     if not old_project.strip() or not new_project.strip():
         return validation_result("project names must not be empty")
+    # Reads canonicalize their scope, so any other spelling would be unreachable.
+    # The old name stays as given: it may be a legacy spelling being cleaned up.
+    new_project = await run_sync(canonical_project, new_project) or new_project
     count = await (await resolve_store(store)).rename_project(old_project, new_project)
     if count == 0:
         text = f"No facts or candidates found with project '{old_project}'."

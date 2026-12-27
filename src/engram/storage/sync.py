@@ -83,15 +83,21 @@ def _run_git(
     env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run a git subcommand with a timeout, capturing stdout/stderr as text."""
-    return subprocess.run(
-        ["git", *args],
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+    try:
+        return subprocess.run(
+            ["git", *args],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SyncError(
+            code="git_timeout",
+            message=f"git {' '.join(args)} timed out after {timeout:g} seconds.",
+        ) from exc
 
 
 def _require_git_success(
@@ -493,6 +499,27 @@ async def run_sync(data_dir: Path, *, timeout: float) -> dict[str, Any]:
     return await run_blocking(sync, data_dir, timeout=timeout)
 
 
+def _pull_rebase(data_dir: Path, remote: str, branch: str, timeout: float) -> None:
+    """Rebase onto the remote, or put the local snapshot back.
+
+    A rebase that stops halfway leaves the remote's files in the data directory,
+    which hides local facts and sends later writes to a detached HEAD.
+    """
+    try:
+        pull_proc = _run_git(["pull", "--rebase", remote, branch], cwd=data_dir, timeout=timeout)
+        _require_git_success(
+            pull_proc,
+            code="git_pull_failed",
+            message=f"git pull --rebase {remote} {branch} failed.",
+        )
+    except SyncError:
+        # Exits non-zero when the pull failed before starting a rebase.
+        abort_proc = _run_git(["rebase", "--abort"], cwd=data_dir, timeout=timeout)
+        if abort_proc.returncode == 0:
+            logger.info("engram-sync: aborted a stopped rebase and restored the local snapshot")
+        raise
+
+
 def _sync_locked(
     data_dir: Path,
     *,
@@ -539,22 +566,16 @@ def _sync_locked(
             code="git_fetch_failed",
             message=f"git fetch {remote} {branch} failed.",
         )
-        pull_proc = _run_git(["pull", "--rebase", remote, branch], cwd=data_dir, timeout=timeout)
-        _require_git_success(
-            pull_proc,
-            code="git_pull_failed",
-            message=f"git pull --rebase {remote} {branch} failed.",
-        )
+        _pull_rebase(data_dir, remote, branch, timeout)
 
     _validate_sync_snapshot(data_dir)
     _commit_data_snapshot(data_dir, timeout)
 
-    head_after_pull_proc = _run_git(["rev-parse", "HEAD"], cwd=data_dir, timeout=timeout)
-    head_after_pull = head_after_pull_proc.stdout.strip()
+    # Counted against the remote ref: HEAD also holds rebased local commits.
     pulled_commits = (
         0
-        if head_before == head_after_pull
-        else _count_commits(f"{head_before}..{head_after_pull}", data_dir, timeout)
+        if empty_remote
+        else _count_commits(f"{head_before}..{remote}/{branch}", data_dir, timeout)
     )
 
     pushed_commits = _count_commits(
