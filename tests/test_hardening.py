@@ -715,3 +715,14 @@ def test_clean_project_name_outside_home():
     result = _clean_project_name("some-other-project")
     # Outside the home-path heuristic, preserve the full slug.
     assert result == "some-other-project"
+
+
+def test_relative_directory_resolves_to_its_project(tmp_path, monkeypatch):
+    from engram.core.projects import canonical_project
+
+    (tmp_path / "Widget" / "src").mkdir(parents=True)
+
+    monkeypatch.chdir(tmp_path / "Widget")
+    assert canonical_project(".") == "widget"
+    monkeypatch.chdir(tmp_path / "Widget" / "src")
+    assert canonical_project("..") == "widget"

@@ -29,7 +29,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from engram.core.models import StateLine as StateLine
-from engram.storage.transactions import locked_store
+from engram.storage.transactions import ensure_trailing_newline, locked_store
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +95,7 @@ def append_state(data_dir: Path, lines: list[StateLine]) -> None:
         return
     with locked_store(data_dir):
         path = data_dir / STATE_FILE
+        ensure_trailing_newline(path)
         with path.open("a") as fh:
             fh.writelines(line.model_dump_json() + "\n" for line in lines)
         existing = _read_lines(path)

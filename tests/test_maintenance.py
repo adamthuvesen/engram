@@ -4,12 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import tempfile
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
 from engram import server
-from engram.core.models import Fact, FactCategory
+from engram.core import clock
+from engram.core.models import (
+    CandidateStatus,
+    Durability,
+    Fact,
+    FactCategory,
+    MemoryCandidate,
+    RecallRecord,
+)
+from engram.operations import recall, rename_project
 from engram.storage.async_store import AsyncFactStore
 from engram.storage.store import FactStore
 from tests.mcp_helpers import call_tool
@@ -168,6 +178,122 @@ def test_merge_facts_consolidates_two():
     assert new_fact.id in active_ids
     assert "srcaaaaaaaaa" not in active_ids
     assert "srcbbbbbbbbb" not in active_ids
+
+
+def _card(fact_id: str, **fields) -> Fact:
+    return Fact(id=fact_id, category=FactCategory.workflow, content=f"Card {fact_id}", **fields)
+
+
+def test_merge_keeps_expiry_and_anchors_of_time_bound_sources():
+    store = _make_store()
+    later = clock.now() + timedelta(days=9)
+    store.append_facts(
+        [
+            _card(
+                "first",
+                durability=Durability.ephemeral,
+                expires_at=later - timedelta(days=4),
+                anchors=["src/a.py"],
+            ),
+            _card(
+                "second",
+                durability=Durability.ephemeral,
+                expires_at=later,
+                anchors=["src/a.py", "src/b.py"],
+                suspect_reason="missing: src/b.py",
+            ),
+        ]
+    )
+
+    assert store.merge_facts(["first", "second"], "merged") is not None
+
+    (merged,) = store.load_active_facts()
+    assert merged.durability is Durability.ephemeral
+    assert merged.expires_at == later
+    assert merged.anchors == ["src/a.py", "src/b.py"]
+    assert merged.suspect_reason == "missing: src/b.py"
+
+
+def test_merge_with_a_lasting_source_does_not_expire():
+    store = _make_store()
+    soon = clock.now() + timedelta(days=1)
+    store.append_facts(
+        [
+            _card("brief", durability=Durability.ephemeral, expires_at=soon),
+            _card("lasting", durability=Durability.durable),
+        ]
+    )
+
+    assert store.merge_facts(["brief", "lasting"], "merged") is not None
+
+    (merged,) = store.load_active_facts()
+    assert merged.durability is Durability.durable
+    assert merged.expires_at is None
+
+
+def test_merging_expired_cards_produces_a_visible_card():
+    store = _make_store()
+    past = clock.now() - timedelta(days=1)
+    store.append_facts(
+        [
+            _card("one", durability=Durability.ephemeral, expires_at=past),
+            _card("two", durability=Durability.ephemeral, expires_at=past),
+        ]
+    )
+
+    assert store.merge_facts(["one", "two"], "merged") is not None
+
+    (merged,) = store.load_active_facts()
+    assert merged.expires_at is not None
+    assert merged.expires_at > clock.now()
+
+
+def test_renamed_project_is_recallable_under_the_name_given():
+    store = _make_store()
+    store.append_facts([_card("a", project="old")])
+
+    asyncio.run(rename_project("old", "MyApp", store=store))
+
+    result = asyncio.run(recall("Card a", project="MyApp", store=store))
+    assert "(id: a)" in result.text
+
+
+def test_pending_replacement_survives_renaming_its_project():
+    store = _make_store()
+    store.append_facts([_card("source", project="old"), _card("edited", project="old")])
+    revisions = {fact.id: fact.updated_at for fact in store.load_facts()}
+    store.append_pending_candidates(
+        [
+            MemoryCandidate(
+                id=f"replaces-{source}",
+                category=FactCategory.workflow,
+                content=f"Replaces {source}",
+                project="old",
+                replaces=[source],
+                replaces_expected={source: revisions[source]},
+            )
+            for source in ("source", "edited")
+        ]
+    )
+    store.update_fact("edited", content="Changed after the proposal")
+
+    store.rename_project("old", "new")
+
+    result = store.approve_candidates_result(["replaces-source", "replaces-edited"])
+    assert set(result.approved) == {"replaces-source"}
+    assert set(result.unresolved) == {"replaces-edited"}
+    (pending,) = store.load_candidates(status=CandidateStatus.pending)
+    assert pending.project == "new"
+
+
+def test_recall_record_after_a_torn_row_stays_readable():
+    store = _make_store()
+    store.recall_log_path.write_text('{"query": "torn')
+
+    store.log_recall(RecallRecord(query="next", tier=0, prefilter_count=0, latency_ms=1.0))
+
+    records = FactStore.open_readonly(store.data_dir).load_recall_log()
+    assert [record.query for record in records] == ["next"]
 
 
 def test_merge_rejects_single_source():
