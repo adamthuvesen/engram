@@ -1,7 +1,15 @@
 # Engram
 
-Engram stores structured memory for coding agents. It serves the same operations through MCP and a CLI.
-Recall ranks dated memory cards with BM25. Saving extracts and reconciles cards through the OpenAI SDK.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python 3.14+](https://img.shields.io/badge/python-3.14%2B-blue.svg)](pyproject.toml)
+
+Engram gives coding agents a memory that lasts across sessions. It stores decisions, preferences, and fixes
+as structured, dated cards so agents can recall what a team decided and why.
+
+## Quickstart
+
+From a source checkout, use `uv` and Python 3.14+ to try recall on fictional data.
+After installation, the evaluation runs offline without an API key or access to your memory store.
 
 ```bash
 uv sync --locked --extra dev
@@ -9,23 +17,41 @@ uv run --locked engram --help
 uv run --locked python -m evals.recall
 ```
 
-The eval command uses fictional committed data and a disabled provider. It does not read your memory store.
-Python 3.14 runs the verification profiles in CI.
+Look for `Live: skipped: provider disabled` and the `recall@1` and `recall@5` scores.
+See [evaluation and checks](docs/architecture.md#evaluation-and-checks) for more datasets and developer commands.
 
-## Run Engram
+## How memory works
 
-```bash
-uv run --locked engram                              # MCP over stdio
-uv run --locked engram serve --transport http       # http://127.0.0.1:7422/mcp
-uv run --locked engram inspect --json --limit 20
-uv run --locked engram recall "editor preference" --project ~/dev/app
-```
+Start with a project brief from `recall_context`. Pass a working directory or repository name as `project`
+to search that project and global cards. Without it, Engram infers scope from the query or searches across projects.
 
-Bare `engram` starts the MCP server. Arguments select the CLI, so an unknown command reports a usage error.
-The HTTP server uses stateless streamable HTTP on loopback. Clients can reconnect after a daemon restart.
-FastMCP is pinned to the version in `uv.lock`.
+- **Recall.** `recall` ranks cards by text, hints, tags, and scope using BM25. Strong matches need no model call.
+- **Save.** `remember` extracts cards from plain language and checks existing memories for duplicates, replacements, or facts to retire.
+- **Review.** Queue proposals with `suggest_memories`, inspect them with `list_candidates`, then approve or reject by ID.
+- **Correct.** `correct_memory` replaces a card and preserves its history. `mark_stale` hides it from recall. `forget` soft-deletes it.
 
-For stdio clients:
+## Storage and provider calls
+
+Engram stores events locally in `~/.engram/data`. Project scope filters results. For isolation, use separate
+stores via `ENGRAM_DATA_DIR`. Git sync is optional.
+
+Engram may send input text, queries, and relevant cards to OpenAI. These calls can incur charges. Set `OPENAI_API_KEY`
+in the environment. Keep credentials out of cards and committed configuration.
+
+- **Extraction.** Saving and importing use OpenAI. `doctor --check-provider` also makes a live call.
+- **Recall.** Weak matches may need model selection. Answer mode uses a model and cites validated cards.
+  If the provider fails, recall returns cards with a warning.
+- **Upkeep.** The MCP server can call OpenAI to consolidate cards and build briefs.
+  Background upkeep runs by default. Disable it with `ENGRAM_MAINTENANCE_ENABLED=false`.
+
+## Connect an agent or use the CLI
+
+Use the Model Context Protocol (MCP) server for agents or the CLI for direct access.
+Both share the same operations. CLI `--json` returns the same fields as MCP structured content.
+
+### MCP
+
+Bare `engram` starts the server over stdio. Replace `/path/to/engram` with the absolute path to this checkout in your client configuration.
 
 ```json
 {
@@ -38,61 +64,25 @@ For stdio clients:
 }
 ```
 
-See the generated [tool and command reference](docs/mcp-tools.md) for the full inventory.
-Each tool also returns the response envelope as MCP structured content.
-CLI commands accept `--json` for the same envelope.
-
-## Memory behavior
-
-`remember` extracts cards and reconciles them against neighboring memories. Candidate review can defer publication until approval.
-Events retain corrections and supersessions. Local durable intent allows interrupted batches to resume with their original event IDs.
-A process owns one store facade, one provider client, and its background tasks through `Runtime`.
-
-Recall returns cards without a provider call when lexical evidence clears the relevance bar.
-Weak hits can require provider selection. Answer mode generates structured claims over a capped evidence pool.
-The renderer creates citations from validated fact references. Provider failures return cards with an explicit warning.
-There are no embeddings or vector databases.
-
-Background upkeep verifies anchors, consolidates cards, and builds project briefs.
-Briefs record source revisions, so changing a source invalidates the previous brief.
-
-## Verify changes
-
-[AGENTS.md](AGENTS.md) lists the verification commands and what each one covers.
-Install the Git hooks with `uv run --locked --extra dev pre-commit install`.
-
-## Evaluate quality
-
-Each evaluation is a module in the top-level `evals` package. It is not part of the wheel:
+For Streamable HTTP, run the server on loopback and connect to `http://127.0.0.1:7422/mcp`.
 
 ```bash
-uv run --locked python -m evals.recall
-uv run --locked python -m evals.cross_project
-uv run --locked python -m evals.extraction_quality
-uv run --locked python -m evals.memory_audit
-uv run --locked python -m evals.tiers
+uv run --locked engram serve --transport http
 ```
 
-The score formulas, labels, floors, and query populations live beside the evaluation code.
-Datasets live under [evals/datasets](evals/datasets).
-Reports record the dataset SHA256, selector version, code revision, dirty-tree state, and live-provider status.
-A missing code revision is explicit when the evals run outside a Git checkout.
-Fixture scores verify deterministic contracts. They do not establish live model quality.
+### CLI
 
-Live extraction spends provider tokens. Without the opt-in it refuses and prints the approved command:
+These examples use your configured store. Replace `~/dev/app` with your working directory.
 
 ```bash
-uv run --locked python -m evals.extraction_quality --live
+uv run --locked engram inspect --json --limit 20
+uv run --locked engram recall "editor preference" --project ~/dev/app
 ```
 
-## Configuration and storage
+## Documentation
 
-See the generated [configuration reference](docs/config.md) for every `ENGRAM_*` setting.
-`OPENAI_API_KEY` supplies provider credentials. Extraction, provider selection, answer mode, and some upkeep steps can spend provider tokens.
-
-The default data directory is `~/.engram/data`. See [data and transactions](docs/data.md) and [cross-machine sync](docs/sync.md).
-Upgrade every writer before concurrent candidate review. Older writers can rewrite candidate history.
-Local locking and durable intent protect one data directory. Git sync does not provide distributed serializable transactions.
-Purge and compaction refuse Git-backed stores because union merges can resurrect rewritten history.
-
-Start subsystem work from the [architecture guide](docs/architecture.md).
+- [Tools and commands](docs/mcp-tools.md) maps MCP tools to CLI commands and explains result fields.
+- [Configuration](docs/config.md) lists environment variables and their defaults.
+- [Architecture](docs/architecture.md) traces a request through extraction, recall, and upkeep.
+- [Data and transactions](docs/data.md) describes card fields, event history, and crash recovery.
+- [Cross-machine sync](docs/sync.md) covers Git setup, merge behavior, and recovery.
