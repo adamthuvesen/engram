@@ -1,5 +1,8 @@
 # Engram
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python 3.14+](https://img.shields.io/badge/python-3.14%2B-blue.svg)](pyproject.toml)
+
 Engram gives coding agents a way to carry decisions, preferences, and fixes across sessions.
 It stores each memory as a structured, dated card so the next agent can find what the team decided and why.
 
@@ -18,7 +21,8 @@ uv run --locked python -m evals.recall
 ```
 
 Look for `Live: skipped: provider disabled`. The report shows how often the expected card ranks first
-or in the top five, along with queries that should return no cards.
+or in the top five, along with queries that should return no cards. See [evaluation and checks](docs/architecture.md#evaluation-and-checks)
+for the other datasets, scoring limits, and development commands.
 
 ## How memory works
 
@@ -89,25 +93,6 @@ These examples use your configured store. Replace `~/dev/app` with your working 
 uv run --locked engram inspect --json --limit 20
 uv run --locked engram recall "editor preference" --project ~/dev/app
 ```
-
-## Evaluate and verify changes
-
-The [evaluation datasets](evals/datasets) ship in the checkout alongside the scoring rules and runners.
-Run the other offline evaluations as modules from the repository root. The wheel excludes `evals`.
-
-```bash
-uv run --locked python -m evals.cross_project
-uv run --locked python -m evals.extraction_quality
-uv run --locked python -m evals.memory_audit
-uv run --locked python -m evals.tiers
-```
-
-Reports identify the dataset digest, selector version, code revision when available, working tree state, and provider status.
-Fixture scores measure deterministic behavior. To measure live extraction quality, run `evals.extraction_quality`
-with `--live` and `ENGRAM_EVAL_PROVIDER=1`. This spends provider tokens.
-
-For development, run `just check` for static checks and offline tests, then `just verify` for isolated smoke tests.
-Install optional Git hooks with `uv run --locked --extra dev pre-commit install`.
 
 ## Documentation
 

@@ -91,9 +91,26 @@ Recall invalidates a brief when an eligible source changes or disappears.
 
 ## Evaluation and checks
 
-The top-level `evals` package contains typed runners, unchanged labeled datasets, fixture providers, and report provenance.
-The old test-script paths remain thin entrypoints. Default runners inject disabled or fixture providers without changing retriever globals.
-Reports include source digests and explicit live status.
+Run these modules from the repository root after `uv sync --locked --extra dev`.
+They use disabled or fixture providers by default. The [datasets](../evals/datasets) and runners
+live in the checkout alongside the scoring rules, labels, and thresholds.
+
+```bash
+uv run --locked python -m evals.recall
+uv run --locked python -m evals.cross_project
+uv run --locked python -m evals.extraction_quality
+uv run --locked python -m evals.memory_audit
+uv run --locked python -m evals.tiers
+```
+
+Reports identify the dataset digest, selector version, code revision when available, working tree state, and provider status.
+Offline scores measure behavior on these fixtures. To evaluate live extraction, add `--live` to the
+`evals.extraction_quality` command and set `ENGRAM_EVAL_PROVIDER=1`. This sends data to OpenAI and spends provider tokens.
+
+For development, run `just check` for static checks and offline tests, then `just verify` for isolated smoke tests.
+Install optional Git hooks with `uv run --locked --extra dev pre-commit install`.
+
+### Verification
 
 The top-level `tools` package holds the development lanes. Neither `evals` nor `tools` ships in the wheel.
 `tools.verify` defines the commands behind `just check`, `just slow`, and CI.
@@ -104,7 +121,6 @@ The package profile installs locked dependencies and the wheel outside the check
 
 `pyproject.toml` runs basedpyright in strict mode on `src`, `evals`, `tools`, and `tests`. The verify skill has its own `pyrightconfig.json`, and `check` runs it as a second project because basedpyright skips dot folders. The type check must report zero errors, with no baseline file.
 Default pytest cannot run Git transport fixtures without the explicit `--run-sync-transport` option.
-Live provider quality requires a separate explicit run. Offline scores establish only their labeled fixture contracts.
 
 ## Enforced Rules
 
