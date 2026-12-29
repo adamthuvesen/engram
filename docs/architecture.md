@@ -65,7 +65,7 @@ New queued replacements record source revisions for storage to validate again du
 It contains candidate, selected, delivered, and cited evidence with unchanged lexical scores and coverage.
 The tuple-returning `recall_with_provenance` remains a compatibility adapter.
 
-Lexical cards require both the coverage floor and the relative-score cutoff.
+BM25 ranks cards without embeddings or a vector database. Lexical cards require both the coverage floor and the relative-score cutoff.
 Weak hits can use one provider selection call. Answer mode caps the provider evidence before generating structured claims.
 The renderer validates fact references and generates citations. It preserves ordinary hashes, dates, and numbers in claim text.
 Provider failures return bounded cards with an explicit warning and error trace when requested.
@@ -91,7 +91,7 @@ Recall invalidates a brief when an eligible source changes or disappears.
 
 ## Evaluation and checks
 
-Run these modules from the repository root after `uv sync --locked --extra dev`.
+The old test scripts remain thin entrypoints. Run these modules from the repository root after `uv sync --locked --extra dev`.
 They use disabled or fixture providers by default. The [datasets](../evals/datasets) and runners
 live in the checkout alongside the scoring rules, labels, and thresholds.
 

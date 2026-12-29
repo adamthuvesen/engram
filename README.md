@@ -3,16 +3,13 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.14+](https://img.shields.io/badge/python-3.14%2B-blue.svg)](pyproject.toml)
 
-Engram gives coding agents a way to carry decisions, preferences, and fixes across sessions.
-It stores each memory as a structured, dated card so the next agent can find what the team decided and why.
-
-For example, a project card might say “Run integration tests serially because they share a database.”
-If the team later isolates each test, you can replace that advice while keeping the history of the decision.
+Engram gives coding agents a memory that lasts across sessions. It stores decisions, preferences, and fixes
+as structured, dated cards so agents can recall what a team decided and why.
 
 ## Quickstart
 
-Try recall from a source checkout with `uv` and Python 3.14 or newer. After dependency installation,
-the evaluation runs offline on fictional data with the provider disabled. It needs no API key and leaves your memory store alone.
+From a source checkout, use `uv` and Python 3.14+ to try recall on fictional data.
+After installation, the evaluation runs offline without an API key or access to your memory store.
 
 ```bash
 uv sync --locked --extra dev
@@ -20,48 +17,37 @@ uv run --locked engram --help
 uv run --locked python -m evals.recall
 ```
 
-Look for `Live: skipped: provider disabled`. The report shows how often the expected card ranks first
-or in the top five, along with queries that should return no cards. See [evaluation and checks](docs/architecture.md#evaluation-and-checks)
-for the other datasets, scoring limits, and development commands.
+Look for `Live: skipped: provider disabled` and the `recall@1` and `recall@5` scores.
+See [evaluation and checks](docs/architecture.md#evaluation-and-checks) for more datasets and developer commands.
 
 ## How memory works
 
-An agent can start a session with a project brief from `recall_context`, then ask for individual cards as questions come up.
-Pass the working directory or repository name as `project` on each scoped call. Recall includes global cards alongside project cards.
-Without a project, Engram tries to infer one from the query and can search across projects.
+Start with a project brief from `recall_context`. Pass a working directory or repository name as `project`
+to search that project and global cards. Without it, Engram infers scope from the query or searches across projects.
 
-- **Recall.** `recall` ranks eligible cards with BM25 using their text, retrieval hints, tags, and scope.
-  Strong matches return directly without embeddings, a vector database, or a model call.
-- **Save.** `remember` extracts cards from plain language and compares them with nearby memories to identify duplicates,
-  replacements, and facts to retire. Each card can carry a stable memory key and hints for future searches.
-- **Review.** Use `suggest_memories` to queue proposals. Inspect them with `list_candidates`, then approve or reject
-  specific IDs. Engram rechecks the source revisions of proposed replacements before approval.
-- **Correct.** `correct_memory` supersedes a wrong card. Use `mark_stale` to exclude outdated advice from recall
-  while keeping it available for inspection. `forget` is a soft delete.
+- **Recall.** `recall` ranks cards by text, hints, tags, and scope using BM25. Strong matches need no model call.
+- **Save.** `remember` extracts cards from plain language and checks existing memories for duplicates, replacements, or facts to retire.
+- **Review.** Queue proposals with `suggest_memories`, inspect them with `list_candidates`, then approve or reject by ID.
+- **Correct.** `correct_memory` replaces a card and preserves its history. `mark_stale` hides it from recall. `forget` soft-deletes it.
 
 ## Storage and provider calls
 
-Engram keeps its event log in `~/.engram/data` by default. Set `ENGRAM_DATA_DIR` to use a separate store.
-Project scope filters search results. Use separate stores to keep unrelated data apart.
+Engram stores events locally in `~/.engram/data`. Project scope filters results. For isolation, use separate
+stores via `ENGRAM_DATA_DIR`. Git sync is optional.
 
-Provider calls can send queries, input text, and relevant cards to OpenAI and incur charges.
-Supply `OPENAI_API_KEY` through the process environment. Keep credentials out of memory cards and committed client configuration.
+Engram may send input text, queries, and relevant cards to OpenAI. These calls can incur charges. Set `OPENAI_API_KEY`
+in the environment. Keep credentials out of cards and committed configuration.
 
-- **Saving and importing** use OpenAI for extraction and reconciliation. `doctor --check-provider` also makes a live call.
-- **Weak matches** can trigger model selection. Answer mode asks the model for claims over a limited set of cards.
-  Engram validates the references and renders citations. If the provider fails, recall returns cards with a warning.
-- **Background upkeep** runs by default in the MCP server. It checks file references and can call OpenAI to consolidate
-  cards and build project briefs. A changed source invalidates its brief. Set `ENGRAM_MAINTENANCE_ENABLED=false` to disable background upkeep.
-
-Local writes record event IDs before applying a batch so interrupted writes can resume safely.
-Optional Git sync shares history across machines. Locks protect one data directory at a time.
-Upgrade every writer before concurrent candidate review. Git-backed stores refuse purge and compaction because merges can restore old events.
+- **Extraction.** Saving and importing use OpenAI. `doctor --check-provider` also makes a live call.
+- **Recall.** Weak matches may need model selection. Answer mode uses a model and cites validated cards.
+  If the provider fails, recall returns cards with a warning.
+- **Upkeep.** The MCP server can call OpenAI to consolidate cards and build briefs.
+  Background upkeep runs by default. Disable it with `ENGRAM_MAINTENANCE_ENABLED=false`.
 
 ## Connect an agent or use the CLI
 
-Use the Model Context Protocol (MCP) server to give an agent tools, or run CLI commands to inspect and query the store yourself.
-Both call the same operations. A shared `Runtime` manages the store, provider client, and background tasks.
-The CLI flag `--json` returns the same result fields as MCP structured content.
+Use the Model Context Protocol (MCP) server for agents or the CLI for direct access.
+Both share the same operations. CLI `--json` returns the same fields as MCP structured content.
 
 ### MCP
 
@@ -78,8 +64,7 @@ Bare `engram` starts the server over stdio. Replace `/path/to/engram` with the a
 }
 ```
 
-For a client that connects over HTTP, start the server below and use `http://127.0.0.1:7422/mcp`.
-The stateless Streamable HTTP transport binds to loopback and lets clients reconnect after a restart.
+For Streamable HTTP, run the server on loopback and connect to `http://127.0.0.1:7422/mcp`.
 
 ```bash
 uv run --locked engram serve --transport http
