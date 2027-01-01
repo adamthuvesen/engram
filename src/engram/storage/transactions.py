@@ -5,13 +5,14 @@ import json
 import logging
 import os
 import sys
+import tempfile
 import threading
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from engram.core.models import (
     EVENT_LOG_META_VERSION,
@@ -176,6 +177,38 @@ def ensure_trailing_newline(path: Path) -> None:
                 af.write(b"\n")
 
 
+def append_durable_rows_locked(path: Path, rows: Iterable[BaseModel]) -> None:
+    """Append typed rows and sync before releasing the caller's file lock."""
+    ensure_trailing_newline(path)
+    with path.open("a") as stream:
+        stream.writelines(row.model_dump_json() + "\n" for row in rows)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def replace_durable_jsonl(path: Path, lines: Iterable[str]) -> None:
+    """Replace a JSONL file with encoded records, only after syncing the new file.
+
+    Callers own the enclosing store transaction and choose the persisted schema;
+    this is the only file-replacement protocol for the facts and candidate logs.
+    """
+    temporary: Path | None = None
+    with locked_write(path):
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", dir=path.parent, prefix=path.stem, suffix=".tmp", delete=False
+            ) as stream:
+                temporary = Path(stream.name)
+                stream.writelines(line + "\n" for line in lines)
+                stream.flush()
+                os.fsync(stream.fileno())
+            temporary.replace(path)
+            temporary = None
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+
+
 class StoreTransactions:
     """Own local event intents and use one lock for every store access."""
 
@@ -240,12 +273,7 @@ class StoreTransactions:
             events = [event for event in events if event.event_id not in existing_ids]
             with locked_write(self.facts_path):
                 self._ensure_event_log_header()
-                ensure_trailing_newline(self.facts_path)
-                with self.facts_path.open("a") as f:
-                    for event in events:
-                        f.write(event.model_dump_json() + "\n")
-                    f.flush()
-                    os.fsync(f.fileno())
+                append_durable_rows_locked(self.facts_path, events)
         logger.info("Appended %d event(s) to event log", len(events))
 
     def sync_directory(self) -> None:

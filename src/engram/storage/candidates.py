@@ -3,7 +3,6 @@
 import hashlib
 import json
 import logging
-import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -22,7 +21,7 @@ from engram.core.models import (
 )
 from engram.storage.jsonl import load_jsonl_records
 from engram.storage.transactions import (
-    ensure_trailing_newline,
+    append_durable_rows_locked,
 )
 from engram.storage.transactions import (
     locked_store as _locked_store,
@@ -109,12 +108,7 @@ class CandidateSnapshots:
 
     def append(self, candidates: list[MemoryCandidate]) -> None:
         with _locked_store(self.data_dir), _locked_write(self.path):
-            ensure_trailing_newline(self.path)
-            with self.path.open("a") as f:
-                for candidate in candidates:
-                    f.write(candidate.model_dump_json() + "\n")
-                f.flush()
-                os.fsync(f.fileno())
+            append_durable_rows_locked(self.path, candidates)
         logger.info("Appended %d memory candidate(s) to queue", len(candidates))
 
     def append_pending(self, candidates: list[MemoryCandidate]) -> list[MemoryCandidate]:

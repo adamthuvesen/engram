@@ -1,14 +1,13 @@
 """JSONL-based knowledge store for facts."""
 
 import logging
-import os
-import tempfile
 import threading
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable
 from copy import deepcopy
 from datetime import datetime, timedelta
 from functools import wraps
+from itertools import chain
 from pathlib import Path
 from typing import Any, Concatenate
 
@@ -47,7 +46,9 @@ from engram.storage.transactions import (
 )
 from engram.storage.transactions import (
     StoreTransactions,
+    append_durable_rows_locked,
     ensure_trailing_newline,
+    replace_durable_jsonl,
 )
 from engram.storage.transactions import (
     locked_store as _locked_store,
@@ -1176,11 +1177,7 @@ class FactStore:
 
     def _append_transaction(self, transaction: StoreTransaction) -> None:
         with _locked_write(self.transaction_log_path):
-            ensure_trailing_newline(self.transaction_log_path)
-            with self.transaction_log_path.open("a") as f:
-                f.write(transaction.model_dump_json() + "\n")
-                f.flush()
-                os.fsync(f.fileno())
+            append_durable_rows_locked(self.transaction_log_path, [transaction])
 
     def _load_transactions(self) -> list[StoreTransaction]:
         records, corrupt = load_jsonl_records(
@@ -1390,27 +1387,13 @@ class FactStore:
         meta: EventLogMeta,
         events: list[FactEvent],
     ) -> None:
-        tmp_path: Path | None = None
-        with _locked_write(self.facts_path):
-            try:
-                with tempfile.NamedTemporaryFile(
-                    mode="w",
-                    dir=self.facts_path.parent,
-                    prefix=self.facts_path.stem,
-                    suffix=".tmp",
-                    delete=False,
-                ) as fh:
-                    tmp_path = Path(fh.name)
-                    fh.write(meta.model_dump_json(exclude_none=True) + "\n")
-                    for event in events:
-                        fh.write(event.model_dump_json() + "\n")
-                    fh.flush()
-                    os.fsync(fh.fileno())
-                tmp_path.replace(self.facts_path)
-                tmp_path = None
-            finally:
-                if tmp_path and tmp_path.exists():
-                    tmp_path.unlink()
+        replace_durable_jsonl(
+            self.facts_path,
+            chain(
+                [meta.model_dump_json(exclude_none=True)],
+                (event.model_dump_json() for event in events),
+            ),
+        )
 
     def repair(self) -> dict[str, Any]:
         """Explicitly repair corrupt rows under the shared transaction lock."""
@@ -1456,7 +1439,10 @@ class FactStore:
                 self.candidates_path, MemoryCandidate, "candidates"
             )
             if corrupt > 0:
-                self._rewrite(valid_candidates, path=self.candidates_path)
+                replace_durable_jsonl(
+                    self.candidates_path,
+                    (candidate.model_dump_json() for candidate in valid_candidates),
+                )
             result["candidates_valid"] = len(valid_candidates)
             result["candidates_corrupt"] = corrupt
         else:
@@ -1464,39 +1450,3 @@ class FactStore:
             result["candidates_corrupt"] = 0
 
         return result
-
-    def _rewrite(self, records: Sequence[Fact | MemoryCandidate], path: Path | None = None) -> None:
-        """Rewrite a store JSONL file atomically with fsync and a unique temp path."""
-        target_path = path or self.facts_path
-        if target_path == self.facts_path:
-            if any(not isinstance(record, Fact) for record in records):
-                raise TypeError("facts.jsonl can only be rewritten from Fact records")
-            facts = [record for record in records if isinstance(record, Fact)]
-            self._rewrite_event_log(
-                EventLogMeta(),
-                [compaction_created_event(fact.id, fact) for fact in facts],
-            )
-            return
-
-        parent = target_path.parent
-        name = target_path.stem
-        tmp_path: Path | None = None
-        with _locked_write(target_path):
-            try:
-                with tempfile.NamedTemporaryFile(
-                    mode="w",
-                    dir=parent,
-                    prefix=name,
-                    suffix=".tmp",
-                    delete=False,
-                ) as f:
-                    tmp_path = Path(f.name)
-                    for record in records:
-                        f.write(record.model_dump_json() + "\n")
-                    f.flush()
-                    os.fsync(f.fileno())
-                tmp_path.replace(target_path)
-                tmp_path = None  # Successfully replaced; don't clean up
-            finally:
-                if tmp_path and tmp_path.exists():
-                    tmp_path.unlink()
