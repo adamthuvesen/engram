@@ -75,7 +75,7 @@ def test_concurrent_append_no_corruption():
 
 
 def test_rewrite_failure_leaves_no_tmp_files():
-    """If _rewrite raises before os.replace, no *.tmp file is left behind."""
+    """If compaction raises before os.replace, no *.tmp file is left behind."""
     store = _make_store()
     store.append_facts([_make_fact(content="initial")])
 
@@ -86,10 +86,10 @@ def test_rewrite_failure_leaves_no_tmp_files():
         raise OSError("Simulated fsync failure")
 
     with (
-        patch("engram.storage.store.os.fsync", side_effect=failing_fsync),
+        patch("os.fsync", side_effect=failing_fsync),
         pytest.raises(OSError, match="Simulated fsync failure"),
     ):
-        store._rewrite(store.load_facts())
+        store.compact_event_log()
 
     tmp_files = list(store.data_dir.glob("*.tmp"))
     assert tmp_files == [], f"Orphaned tmp files: {tmp_files}"
@@ -100,8 +100,6 @@ def test_rewrite_calls_fsync():
     """fsync is called on the tmp fd before os.replace."""
     store = _make_store()
     store.append_facts([_make_fact(content="data")])
-    facts = store.load_facts()
-
     fsync_calls = []
     replace_calls = []
 
@@ -117,10 +115,10 @@ def test_rewrite_calls_fsync():
         original_replace(src, dst)
 
     with (
-        patch("engram.storage.store.os.fsync", side_effect=tracking_fsync),
-        patch("engram.storage.store.os.replace", side_effect=tracking_replace),
+        patch("os.fsync", side_effect=tracking_fsync),
+        patch("os.replace", side_effect=tracking_replace),
     ):
-        store._rewrite(facts)
+        store.compact_event_log()
 
     assert fsync_calls, "fsync was never called"
     assert replace_calls, "os.replace was never called"
@@ -131,7 +129,7 @@ def test_rewrite_calls_fsync():
 
 
 def test_approve_candidates_batched_writes():
-    """Approving 5 candidates with supersessions causes at most 3 store writes."""
+    """Approving 5 candidates writes one event batch and one snapshot batch."""
     store = _make_store()
 
     old_facts = [_make_fact(id=f"old{i}", content=f"Old fact {i}") for i in range(5)]
@@ -143,31 +141,23 @@ def test_approve_candidates_batched_writes():
     ]
     store.append_candidates(candidates)
 
-    rewrite_calls = []
-    append_calls = []
-
-    original_rewrite = store._rewrite
-    original_append = store.append_facts
-
-    def tracking_rewrite(records, path=None):
-        rewrite_calls.append(path or store.facts_path)
-        return original_rewrite(records, path=path)
-
-    def tracking_append(facts):
-        append_calls.append(len(facts))
-        return original_append(facts)
-
-    store._rewrite = tracking_rewrite
-    store.append_facts = tracking_append
-
-    approved = store.approve_candidates([f"cand{i}" for i in range(5)])
+    with (
+        patch.object(
+            store.transactions, "append_raw", wraps=store.transactions.append_raw
+        ) as facts,
+        patch.object(
+            store.candidate_snapshots, "append", wraps=store.candidate_snapshots.append
+        ) as snapshots,
+    ):
+        approved = store.approve_candidates([f"cand{i}" for i in range(5)])
 
     assert len(approved) == 5
-    # At most 3 write operations: facts batch, candidates batch, new facts append
-    total_writes = len(rewrite_calls) + len(append_calls)
-    assert total_writes <= 3, (
-        f"Too many writes: {total_writes} (rewrites={rewrite_calls}, appends={append_calls})"
-    )
+    # The former rewrite/append_facts probes missed the current event path.
+    # Count the actual data batches (approval journal syncs separately).
+    assert facts.call_count == 1
+    assert len(facts.call_args.args[0]) == 10
+    assert snapshots.call_count == 1
+    assert len(snapshots.call_args.args[0]) == 5
 
 
 def test_approve_candidates_writes_transaction_markers():

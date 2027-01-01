@@ -35,6 +35,9 @@ Legacy event categories decode through an explicit compatibility path. Provider 
 `storage.store` exposes sync operations. `storage.async_store` is the async facade over them.
 `storage.changes` defines `ChangeSet` and the results that the store returns.
 `storage.transactions` owns local exclusion, durable intent, recovery, and event-log writes.
+Fact events, candidate snapshots, and approval journals share one durable JSONL append
+protocol. Fact and candidate repairs share the atomic replacement protocol; their schemas
+and transaction boundaries remain distinct.
 `storage.candidates` materializes append-only review history and plans candidate approval transactions.
 `storage.compaction` collapses the event log to its minimal events.
 `storage.jsonl` provides validated JSONL reading.
