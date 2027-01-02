@@ -53,8 +53,9 @@ jobs:
           version: "0.13.5"
           enable-cache: true
       - run: uv sync --locked --extra dev
-      - name: Subprocess and installed-wheel smokes (just slow)
-        run: uv run --locked --extra dev python -m tools.verify verify
+      - name: Subprocess smokes
+        run: uv run --locked --extra dev python -m tools.verify subprocess-smoke
+      # The package drive below runs the installed-wheel half of just slow.
       - name: Drive the real CLI, MCP server, and wheel (verify-engram)
         run: .agents/skills/verify-engram/verify all
       - name: Verify control observes FAIL
