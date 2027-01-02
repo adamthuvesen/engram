@@ -6,7 +6,7 @@ Engram serves structured coding-agent memory through MCP and a CLI using BM25, a
 
 - `uv sync --locked --extra dev` installs dependencies. `just check` runs static checks and the offline suite; `just fix` applies lint/format fixers. `just slow` adds subprocess and installed-wheel smokes.
 - Prove changes with `just verify` ([verify-engram skill](.agents/skills/verify-engram/SKILL.md)); missing prerequisites and excluded profiles are reported.
-- `just verify-sync` pushes to temporary local Git remotes; CI runs it after verify, but locally the machine-level push freeze can refuse it. Keep Git transport fixtures explicitly opt-in.
+- `just verify-sync` pushes to temporary local Git remotes; CI runs it after the offline suite in the check job, but locally the machine-level push freeze can refuse it. Keep Git transport fixtures explicitly opt-in.
 - `just reference` regenerates references after changing MCP/CLI registration or Settings descriptions. Evals run as modules (e.g. `uv run --locked python -m evals.recall`).
 
 ## Boundaries and navigation
