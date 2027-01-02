@@ -17,9 +17,10 @@ from tools.verify import EXCLUDED, CheckResult, VerificationReport, commands
 
 
 def test_default_verification_excludes_billable_and_push_profiles():
-    for profile in ("check", "verify"):
+    for profile in ("check", "verify", "subprocess-smoke"):
         command = next(command for command in commands(profile) if "pytest" in command)
         assert command[-1].startswith("not live_provider and not sync_transport and ")
+    assert commands("subprocess-smoke") == commands("verify")
     explicit = commands("sync-transport")[0]
     assert explicit[-3:] == ["-m", "sync_transport", "--run-sync-transport"]
 

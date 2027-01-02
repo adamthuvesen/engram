@@ -1,7 +1,8 @@
 """Run the same locked, offline verification profiles locally and in CI.
 
 ``check`` runs static checks, then the offline suite on parallel pytest workers.
-``verify`` adds only what ``check`` leaves out: subprocess smokes and the installed wheel.
+``verify`` combines ``subprocess-smoke`` and ``package`` for local use.
+CI runs the latter inside the isolated verify-engram package drive.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from tools.boundaries import check_boundaries
 
-Profile = Literal["check", "verify", "sync-transport", "package"]
+Profile = Literal["check", "verify", "subprocess-smoke", "sync-transport", "package"]
 OFFLINE_SELECTION = "not live_provider and not sync_transport"
 FAST_SELECTION = f"{OFFLINE_SELECTION} and not subprocess_smoke"
 SYNC_TRANSPORT = "sync transport: just verify-sync. It pushes to temporary local Git remotes, which a local push freeze can refuse."
@@ -31,6 +32,7 @@ EXCLUDED: dict[Profile, list[str]] = {
         LIVE_PROVIDER,
     ],
     "verify": [SYNC_TRANSPORT, LIVE_PROVIDER],
+    "subprocess-smoke": ["installed wheel: just verify-package.", SYNC_TRANSPORT, LIVE_PROVIDER],
     "sync-transport": [LIVE_PROVIDER],
     "package": [SYNC_TRANSPORT, LIVE_PROVIDER],
 }
@@ -80,7 +82,7 @@ def commands(profile: Profile) -> list[list[str]]:
     if profile == "package":
         return []
     prefix = ["uv", "run", "--locked", "--extra", "dev"]
-    if profile == "verify":
+    if profile in ("verify", "subprocess-smoke"):
         smoke = f"{OFFLINE_SELECTION} and subprocess_smoke"
         return [[*prefix, "pytest", "tests/", "-q", "-m", smoke]]
     return [
@@ -253,7 +255,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "profile",
-        choices=("check", "verify", "sync-transport", "package"),
+        choices=("check", "verify", "subprocess-smoke", "sync-transport", "package"),
         nargs="?",
         default="check",
     )
